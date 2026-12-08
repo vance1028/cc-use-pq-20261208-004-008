@@ -1,0 +1,44 @@
+# Synthetic reversal bench for late supply-assay review.
+# The make_up supply is the only terminal feeding in BOTH regimes, so a meter
+# reading whose effective time straddles the 3,000,000 us turnaround can
+# legally belong to either side of the switch.
+#
+# Reverse-period node balance (mL/s):
+#   intake: feedline returns 1000, return outlet draws 1000
+#   mix:    tail returns 800 + make_up 400 = feedline 1000 + vent 200
+#   drain:  backflush 800 = tail withdraws 800
+tracer-plan 1
+step 200000
+node intake
+node mix
+node drain
+pipe feedline intake mix 4 4 4 0
+pipe tail mix drain 4 4 4 0
+supply source intake
+supply make_up mix
+supply backflush drain
+outlet product drain
+outlet vent mix
+outlet return intake
+period forward 3000000
+flow feedline 1000
+flow tail 1200
+terminal source 1000 6
+terminal make_up 200 1
+terminal backflush 0 0
+terminal product 1200
+terminal vent 0
+terminal return 0
+end
+period reverse 3000000
+flow feedline -1000
+flow tail -800
+terminal source 0 6
+terminal make_up 400 2
+terminal backflush 800 0
+terminal product 0
+terminal vent 200
+terminal return 1000
+end
+window forward_load product 200000 2900000 0.5 4
+window reverse_load vent 3100000 5900000 0.5 4

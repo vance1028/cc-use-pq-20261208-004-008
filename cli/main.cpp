@@ -1,5 +1,6 @@
 #include "delivery/output.hpp"
 
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <locale>
@@ -7,20 +8,37 @@
 #include <stdexcept>
 #include <string_view>
 
+#include "review/amendment.hpp"
+#include "review/digest.hpp"
+#include "review/engine.hpp"
+#include "review/output.hpp"
+#include "review/registry.hpp"
+
 namespace {
+namespace fs = std::filesystem;
 
 constexpr std::string_view usage =
     "Usage: tracer-handoff PLAN OUTPUT [--peak-rss]\n"
-    "       tracer-handoff PLAN --check\n";
+    "       tracer-handoff PLAN --check\n"
+    "       tracer-handoff review PLAN VOUCHERS AMENDMENTS REGISTRY_DIR OUTPUT\n";
+
 struct Arguments {
-    std::filesystem::path plan;
-    std::filesystem::path destination;
+    fs::path plan;
+    fs::path destination;
     bool check_only{};
     bool memory{};
 };
 
+struct ReviewArguments {
+    fs::path plan;
+    fs::path vouchers;
+    fs::path amendments;
+    fs::path registry_dir;
+    fs::path destination;
+};
+
 Arguments parse(int argc, char** argv) {
-    if (argc < 3 || argc > 4 || !*argv[1] || !*argv[2]) {
+    if (argc < 3 || argc > 4 || !*argv[2]) {
         throw std::invalid_argument("supply a plan and an output directory or --check");
     }
     if (std::string_view(argv[2]) == "--check" && argc == 3) {
@@ -31,6 +49,18 @@ Arguments parse(int argc, char** argv) {
         throw std::invalid_argument("unknown option");
     }
     return {argv[1], argv[2], false, argc == 4};
+}
+
+ReviewArguments parse_review(int argc, char** argv) {
+    if (argc != 7) {
+        throw std::invalid_argument("review requires PLAN VOUCHERS AMENDMENTS REGISTRY_DIR OUTPUT");
+    }
+    for (int i = 2; i <= 6; ++i) {
+        if (!*argv[i] || std::string_view(argv[i]).substr(0, 2) == "--") {
+            throw std::invalid_argument("review paths must name files or directories");
+        }
+    }
+    return {argv[2], argv[3], argv[4], argv[5], argv[6]};
 }
 
 std::optional<std::size_t> memory_peak() {
@@ -103,6 +133,50 @@ int execute(const Arguments& arguments) {
     return 0;
 }
 
+int execute_review(const ReviewArguments& arguments) {
+    const auto plan = handoff::load_plan(arguments.plan);
+    const auto vouchers = handoff::load_vouchers(arguments.vouchers);
+    auto amendments = handoff::load_amendments(arguments.amendments);
+
+    auto registry = handoff::ReviewRegistry::open(arguments.registry_dir);
+    // Fingerprint the substantive content of every submission before running
+    // any replay so identifier reuse is rejected without spending compute and
+    // without touching the output destination.
+    for (const auto& amendment : amendments.reports) {
+        auto resolved = amendment;
+        resolved.port = handoff::resolve_port(plan, amendment);
+        const auto fingerprint = handoff::amendment_fingerprint(plan, resolved);
+        if (const auto cached = registry.check(amendment.id, fingerprint)) {
+            if (!cached->identical) {
+                throw std::runtime_error("amendment identifier " + amendment.id +
+                                         " was already filed with different content");
+            }
+            std::cout << "amendment " << amendment.id
+                      << " repeats a filed submission; prior bundle: "
+                      << cached->entry.bundle << '\n';
+            return 0;
+        }
+    }
+
+    const auto outcome = handoff::conduct_review(plan, vouchers, amendments);
+    handoff::export_review(arguments.destination, plan, vouchers, arguments.vouchers, registry,
+                           outcome);
+
+    std::size_t valid = 0, corrections = 0, inconclusive = 0;
+    for (const auto& review : outcome.reviews) {
+        for (const auto& finding : review.findings) {
+            switch (finding.disposition) {
+            case handoff::ReviewDisposition::still_valid: ++valid; break;
+            case handoff::ReviewDisposition::needs_correction: ++corrections; break;
+            case handoff::ReviewDisposition::inconclusive: ++inconclusive; break;
+            }
+        }
+    }
+    std::cout << "review amendments=" << outcome.reviews.size() << " still_valid=" << valid
+              << " needs_correction=" << corrections << " inconclusive=" << inconclusive << '\n';
+    return 0;
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -111,6 +185,9 @@ int main(int argc, char** argv) {
         return 0;
     }
     try {
+        if (argc >= 2 && std::string_view(argv[1]) == "review") {
+            return execute_review(parse_review(argc, argv));
+        }
         return execute(parse(argc, argv));
     } catch (const std::invalid_argument& error) {
         std::cerr << error.what() << '\n' << usage;

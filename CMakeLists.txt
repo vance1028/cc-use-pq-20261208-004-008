@@ -13,17 +13,21 @@ if(HANDOFF_ASAN)
 endif()
 add_compile_options(-Wall -Wextra -Wpedantic)
 add_library(handoff network/model.cpp network/input.cpp numerics/state.cpp numerics/routing.cpp
-    numerics/advance.cpp delivery/ledger.cpp delivery/junctions.cpp delivery/output.cpp operation/run.cpp)
+    numerics/advance.cpp delivery/ledger.cpp delivery/junctions.cpp delivery/output.cpp operation/run.cpp
+    review/digest.cpp review/amendment.cpp review/engine.cpp review/registry.cpp review/output.cpp)
 target_include_directories(handoff PUBLIC ${PROJECT_SOURCE_DIR})
 add_executable(tracer-handoff cli/main.cpp)
 target_link_libraries(tracer-handoff PRIVATE handoff)
 include(CTest)
 if(BUILD_TESTING)
-    foreach(suite plans transport deliveries)
+    foreach(suite plans transport deliveries review)
         add_executable(test-${suite} tests/${suite}.cpp)
         target_link_libraries(test-${suite} PRIVATE handoff)
         add_test(NAME ${suite} COMMAND test-${suite})
     endforeach()
+    add_test(NAME review-cli COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:tracer-handoff>
+        -DSOURCE=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/review-cli-run
+        -P ${PROJECT_SOURCE_DIR}/tests/review-cli.cmake)
     add_test(NAME handoff-cli COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:tracer-handoff>
         -DSOURCE=${PROJECT_SOURCE_DIR} -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli-run
         -P ${PROJECT_SOURCE_DIR}/tests/cli.cmake)

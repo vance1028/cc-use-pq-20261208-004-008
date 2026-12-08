@@ -6,6 +6,8 @@
 #include <locale>
 #include <stdexcept>
 
+#include "delivery/staging.hpp"
+
 namespace handoff {
 namespace fs = std::filesystem;
 namespace {
@@ -21,47 +23,6 @@ const char* direction(Rate flow) {
     }
     return flow == 0 ? "closed" : "reverse";
 }
-
-void verify_new_destination(const fs::path& path) {
-    if (fs::symlink_status(path).type() != fs::file_type::not_found) {
-        throw std::runtime_error("output already exists: " + path.string());
-    }
-}
-
-class Staging {
-public:
-    explicit Staging(fs::path final_path) : destination_(std::move(final_path)), path_(destination_) {
-        if (destination_.filename().empty() || destination_.filename() == "." ||
-            destination_.filename() == "..") {
-            throw std::runtime_error("output must name a new directory");
-        }
-        verify_new_destination(destination_);
-        path_ += ".incomplete";
-        if (!fs::create_directory(path_)) {
-            throw std::runtime_error("another publication is pending: " + path_.string());
-        }
-    }
-
-    Staging(const Staging&) = delete;
-    Staging& operator=(const Staging&) = delete;
-    ~Staging() {
-        if (!published_) {
-            std::error_code ignored;
-            fs::remove_all(path_, ignored);
-        }
-    }
-
-    const fs::path& path() const { return path_; }
-
-    void commit() {
-        verify_new_destination(destination_);
-        fs::rename(path_, destination_);
-        published_ = true;
-    }
-private:
-    fs::path destination_, path_;
-    bool published_{};
-};
 
 struct Member {
     const char* name;
